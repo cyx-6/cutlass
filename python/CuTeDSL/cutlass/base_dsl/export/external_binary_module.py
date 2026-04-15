@@ -84,7 +84,11 @@ class ExternalBinaryModule:
             except Exception as e:
                 raise DSLRuntimeError(f"Failed to read object file {file_path}: {e}")
 
-        useJitLink = not enable_tvm_ffi
+        # Always use JITLink. MCJIT mishandles .o files with duplicate
+        # .text ELF sections (different permission flags), causing
+        # non-deterministic SIGSEGV in multi-process torchrun workloads.
+        # JITLink handles sections independently and correctly.
+        useJitLink = True
         # Lifetime of the engine is same as the ExternalBinaryModule.
         self.engine = self.load_provider.execution_engine_constructor(
             object_file_content, shared_libs, useJitLink

@@ -523,6 +523,10 @@ class CutlassBaseDSL(BaseDSL):
                 TVMFFICuteCallProvider,
             )
             from cutlass.base_dsl.tvm_ffi_builder import attach_ffi_func
+            from cutlass._mlir._mlir_libs._cutlass_ir import _aot_support
+            from cutlass._mlir._mlir_libs._cutlass_ir._execution_engine import (
+                BinaryExecutionEngine,
+            )
 
             assert self._tvm_ffi_args_spec_converter is not None
             tvm_ffi_spec_params, kwargs_wrapper_spec = (
@@ -545,7 +549,27 @@ class CutlassBaseDSL(BaseDSL):
                     )
                 module.operation.verify()
 
+            # Capture shared_libs for the BinaryExecutionEngine JIT path.
+            # TVM-FFI uses BinaryExecutionEngine with JITLink instead of
+            # MlirExecutionEngine to avoid MCJIT SIGSEGV with duplicate
+            # .text ELF sections (issue #3162).
+            tvm_ffi_shared_libs = self.get_shared_libs()
+
             def _make_compiled_func(*args, **kwargs):
+                # Replace MlirExecutionEngine with BinaryExecutionEngine.
+                # The base class creates an MlirExecutionEngine via
+                # compile_and_jit (cache miss) or compiler_provider.jit
+                # (cache hit). We discard it and create a BinaryExecutionEngine
+                # with JITLink from the same compiled IR module.
+                ir_module, engine = args[0], args[1]
+                if engine is not None:
+                    obj = _aot_support.export_module_to_bytes(
+                        ir_module, format="o", opt_level=3, enable_pic=True
+                    )
+                    engine = BinaryExecutionEngine(
+                        obj, tvm_ffi_shared_libs, True  # useJitLink
+                    )
+                    args = (ir_module, engine) + args[2:]
                 if kwargs_wrapper_spec.kwonly_names or kwargs_wrapper_spec.arg_defaults:
                     return TVMFFIJitCompiledFunctionWithKwargs(
                         *args, **kwargs, kwargs_wrapper_spec=kwargs_wrapper_spec

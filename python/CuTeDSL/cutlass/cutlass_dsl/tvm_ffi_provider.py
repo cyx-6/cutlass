@@ -512,19 +512,35 @@ class TVMFFIJitCompiledFunctionBase(CudaDialectJitCompiledFunction):
     def _create_tvm_ffi_function(self):
         """Create the tvm_ffi.Function from the current execution engine."""
         if self.engine is not None:
-            # trigger eager compile of init callbacks
-            cuda_init = self.engine.raw_lookup("cuda_init")
-            cuda_load_to_device = self.engine.raw_lookup("cuda_load_to_device")
-            if cuda_init is None:
-                raise DSLRuntimeError("cuda_init not found")
-            if cuda_load_to_device is None:
-                raise DSLRuntimeError("cuda_load_to_device not found")
-            tvm_ffi_function_ptr = self.engine.raw_lookup(
-                "__tvm_ffi_" + self.function_name
-            )
-            tvm_ffi_function = tvm_ffi.Function.__from_mlir_packed_safe_call__(
-                tvm_ffi_function_ptr, keep_alive_object=self.engine
-            )
+            if hasattr(self.engine, "raw_lookup"):
+                # MlirExecutionEngine path (non-TVM-FFI JIT fallback):
+                # trigger eager compile of init callbacks
+                cuda_init = self.engine.raw_lookup("cuda_init")
+                cuda_load_to_device = self.engine.raw_lookup(
+                    "cuda_load_to_device"
+                )
+                if cuda_init is None:
+                    raise DSLRuntimeError("cuda_init not found")
+                if cuda_load_to_device is None:
+                    raise DSLRuntimeError("cuda_load_to_device not found")
+                tvm_ffi_function_ptr = self.engine.raw_lookup(
+                    "__tvm_ffi_" + self.function_name
+                )
+                tvm_ffi_function = (
+                    tvm_ffi.Function.__from_mlir_packed_safe_call__(
+                        tvm_ffi_function_ptr, keep_alive_object=self.engine
+                    )
+                )
+            else:
+                # BinaryExecutionEngine path (JITLink):
+                # cuda_init / cuda_load_to_device are resolved by
+                # JITLink from shared libs during object loading.
+                tvm_ffi_function_ptr = self.engine.lookup(
+                    "__tvm_ffi_" + self.function_name
+                )
+                tvm_ffi_function = tvm_ffi.Function.__from_extern_c__(
+                    tvm_ffi_function_ptr, keep_alive_object=self.engine
+                )
             return tvm_ffi_function
         return None
 
